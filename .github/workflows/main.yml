@@ -1,0 +1,48 @@
+name: build-apk
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack source.zip
+        run: |
+          if [ -f source.zip ]; then unzip -o -q source.zip && echo "Unpacked source.zip"; else echo "No source.zip, using repo files"; fi
+      - name: Read version
+        run: |
+          v=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts); echo "VERSION=$v" >> $GITHUB_ENV; echo "Building Trade Guard $v"
+      - name: Check uploaded files
+        run: |
+          missing=0
+          for f in settings.gradle.kts build.gradle.kts gradle.properties app/build.gradle.kts \
+                   app/debug.keystore.b64 app/src/main/AndroidManifest.xml \
+                   app/src/main/res/drawable/ic_launcher.xml app/src/main/res/drawable/ic_stat.xml \
+                   app/src/main/python/engine.py app/src/main/python/trade_guard.py \
+                   app/src/main/python/bybit_long_scan.py app/src/main/python/cacert_bundle.py \
+                   app/src/main/java/com/tradeguard/app/MainActivity.kt app/src/main/java/com/tradeguard/app/Engine.kt \
+                   app/src/main/java/com/tradeguard/app/GuardWorker.kt app/src/main/java/com/tradeguard/app/Notifier.kt \
+                   app/src/main/java/com/tradeguard/app/SparkView.kt; do
+            if [ ! -f "$f" ]; then echo "::error::MISSING FILE: $f"; missing=1; fi
+          done
+          [ $missing -eq 0 ] && echo "All files present."
+          exit $missing
+      - name: Restore signing key
+        run: base64 -d app/debug.keystore.b64 > app/debug.keystore
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.11.1' }
+      - name: Build APK
+        run: gradle assembleDebug --stacktrace
+      - run: cp app/build/outputs/apk/debug/app-debug.apk TradeGuard.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: TradeGuard-apk, path: TradeGuard.apk }
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Trade Guard ${{ env.VERSION }} (build ${{ github.run_number }})
+          files: TradeGuard.apk
